@@ -153,11 +153,26 @@
         </div>
 
         <!-- Sección Viajes -->
-        <div id="trips" class="mt-5">
-            <div class="card">
+<div id="trips" class="mt-5">
+    <ul class="nav nav-tabs mb-4" id="mainTabs" role="tablist">
+        <li class="nav-item">
+            <button class="nav-link active" id="trips-tab" data-bs-toggle="tab" data-bs-target="#trips-content" type="button">
+                <i class="bi bi-car-front-fill me-2"></i>Historial de Viajes
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" id="rules-tab" data-bs-toggle="tab" data-bs-target="#rules-content" type="button">
+                <i class="bi bi-magic me-2"></i>Automatización de Rutas
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="mainTabsContent">
+        <div class="tab-pane fade show active" id="trips-content" role="tabpanel">
+            <div class="card shadow-sm">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <h5 class="mb-0">
-                        <i class="bi bi-journey"></i> Historial de Viajes
+                        <i class="bi bi-journal-text"></i> Viajes Registrados
                         <span class="badge bg-primary ms-2" id="tripsCount">0 viajes</span>
                     </h5>
                     <div class="btn-group">
@@ -167,12 +182,7 @@
                         <button class="btn btn-sm btn-byd" onclick="changePageSize(-1)">Todos</button>
                     </div>
                 </div>
-					<div class="card-body">
-						<div class="page-size-controls mb-3" style="display: none;">
-							<span class="me-2">Mostrando</span>
-							<span id="currentRange">0-0</span> de <span id="totalCount">0</span> viajes
-							<span class="ms-3" id="filterInfo"></span>
-						</div>				
+                <div class="card-body">
                     <div class="table-responsive">
                         <table class="table table-hover" id="tripsTable">
                             <thead>
@@ -180,6 +190,7 @@
                                     <th>Fecha</th>
                                     <th>Hora Inicio</th>
                                     <th>Hora Fin</th>
+                                    <th class="bg-light">Ruta</th>
                                     <th>Distancia (km)</th>
                                     <th>Consumo (kWh)</th>
                                     <th>Eficiencia</th>
@@ -187,14 +198,74 @@
                                     <th>Acciones</th>
                                 </tr>
                             </thead>
-                            <tbody id="tripsBody">
-                                <!-- Los viajes se cargan aquí -->
-                            </tbody>
+                            <tbody id="tripsBody"></tbody>
                         </table>
                     </div>
                 </div>
             </div>
         </div>
+
+        <div class="tab-pane fade" id="rules-content" role="tabpanel">
+            <div class="row">
+                <div class="col-md-4">
+                    <div class="card shadow-sm">
+                        <div class="card-header bg-primary text-white">Nueva Regla de Ruta</div>
+                        <div class="card-body">
+                            <form id="ruleForm">
+                                <div class="mb-3">
+                                    <label class="form-label">Nombre de la Ruta</label>
+                                    <input type="text" id="ruleName" class="form-control" placeholder="Ej: Trabajo" required>
+                                </div>
+                                <div class="row mb-3">
+                                    <div class="col">
+                                        <label class="form-label">Km Mín.</label>
+                                        <input type="number" id="minDist" class="form-control" step="0.1" required>
+                                    </div>
+                                    <div class="col">
+                                        <label class="form-label">Km Máx.</label>
+                                        <input type="number" id="maxDist" class="form-control" step="0.1" required>
+                                    </div>
+                                </div>
+                                <div class="row mb-3">
+                                    <div class="col">
+                                        <label class="form-label">Hora Inicio</label>
+                                        <input type="time" id="startHour" class="form-control" required>
+                                    </div>
+                                    <div class="col">
+                                        <label class="form-label">Hora Fin</label>
+                                        <input type="time" id="endHour" class="form-control" required>
+                                    </div>
+                                </div>
+                                <button type="submit" class="btn btn-success w-100">Guardar Regla</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-8">
+                    <div class="card shadow-sm">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <span>Reglas Activas</span>
+                            <button class="btn btn-sm btn-info text-white" onclick="applyRules()">Aplicar Reglas</button>
+                        </div>
+                        <div class="card-body">
+                            <table class="table table-sm">
+                                <thead>
+                                    <tr>
+                                        <th>Ruta</th>
+                                        <th>Distancia</th>
+                                        <th>Horario</th>
+                                        <th>Acción</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="rulesBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 
         <!-- Sección Consumo -->
         <div id="consumption" class="mt-5">
@@ -877,7 +948,7 @@
 </div>
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="/static/js/script.js?v=20251223001"></script><!-- Nuestro script principal -->
+    <script src="/static/js/script.js?v=20261227001"></script><!-- Nuestro script principal -->
 </body>
 </html>
 

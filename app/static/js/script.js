@@ -78,6 +78,11 @@ function updateActiveNavOnScroll() {
     }
 }
 
+// Precio de la luz configurado en el servidor (.env)
+function getElectricityPrice() {
+    return allStats?.general?.electricity_price ?? 0.15;
+}
+
 // ===== DASHBOARD =====
 async function loadDashboardStats() {
     try {
@@ -111,57 +116,72 @@ async function loadDashboardStats() {
 // ===== VIAJES (DataTable con botón personalizado de costes) =====
 async function loadTripsTable() {
     try {
-        const response = await fetch('/api/trips?limit=10000&order=DESC');
+        // 1. Petición con timestamp para forzar al navegador a traer datos nuevos
+        const response = await fetch(`/api/trips?limit=10000&order=DESC&_=${new Date().getTime()}`);
         const trips = await response.json();
+        
+        // 2. IMPORTANTE: Destruir la instancia de DataTable si ya existe
+        if ($.fn.DataTable.isDataTable('#tripsTable')) {
+            $('#tripsTable').DataTable().destroy();
+        }
         
         const tbody = document.getElementById('tripsBody');
         tbody.innerHTML = '';
+                
+        // Actualizar contador de la cabecera (solo si existe el ID) modo seguro
+        const tripsCountEl = document.getElementById('tripsCount');
+        if (tripsCountEl) {
+            tripsCountEl.textContent = `${trips.length} viajes`;
+        }
         
-        // Actualizar contador
-        document.getElementById('tripsCount').textContent = `${trips.length} viajes`;
-        document.getElementById('totalCount').textContent = trips.length;
+        // Actualizar contador total (solo si existe el ID)
+        const totalCountEl = document.getElementById('totalCount');
+        if (totalCountEl) {
+            totalCountEl.textContent = trips.length;
+        }
+        // --- FIN DEL BLOQUE SEGURO ---
         
         if (trips.length === 0) {
             tbody.innerHTML = `
                 <tr>
-                    <td colspan="8" class="text-center py-4">
+                    <td colspan="9" class="text-center py-4">
                         <i class="bi bi-info-circle me-2"></i>
                         No hay viajes registrados. Sube un archivo .db para comenzar.
                     </td>
                 </tr>
             `;
-            
-            if (dataTable) {
-                dataTable.destroy();
-                dataTable = null;
-            }
-            
             updatePageInfo();
             return;
         }
         
-        // Crear filas CON data-order para ordenación correcta
+        // 3. Crear las filas
         trips.forEach(trip => {
             const startDate = new Date(trip.start_time);
             const endDate = new Date(trip.end_time);
-            
-            // Formato para ordenación: YYYYMMDD (para que ordene cronológicamente)
-            const year = startDate.getFullYear();
-            const month = String(startDate.getMonth() + 1).padStart(2, '0');
-            const day = String(startDate.getDate()).padStart(2, '0');
-            const orderDate = year + month + day;
+            const orderDate = startDate.getTime(); // Usamos milisegundos para ordenación perfecta
             
             const efficiencyClass = getEfficiencyClass(trip.efficiency);
             const efficiencyBadge = trip.efficiency && trip.efficiency > 0 ? 
                 `<span class="badge ${efficiencyClass}">${trip.efficiency.toFixed(2)} km/kWh</span>` :
                 '<span class="badge bg-secondary">N/A</span>';
             
+            // Lógica de la columna Ruta
+            const routeContent = trip.route_name 
+                ? `<span class="badge bg-info text-dark">${trip.route_name}</span> 
+                   <button class="btn btn-sm p-0 ms-1" onclick="editRoute(${trip.id}, '${trip.route_name}')" title="Editar ruta">
+                       <i class="bi bi-pencil text-muted"></i>
+                   </button>`
+                : `<button class="btn btn-sm btn-outline-secondary opacity-75" onclick="editRoute(${trip.id}, '')">
+                       <i class="bi bi-tag"></i> <small>Etiquetar</small>
+                   </button>`;
+
             const row = document.createElement('tr');
             row.className = 'trip-row';
             row.innerHTML = `
                 <td data-order="${orderDate}">${formatDate(startDate)}</td>
                 <td>${formatTime(startDate)}</td>
                 <td>${formatTime(endDate)}</td>
+                <td class="bg-light-subtle">${routeContent}</td>
                 <td><strong>${trip.trip.toFixed(1)}</strong> km</td>
                 <td><strong>${trip.electricity.toFixed(1)}</strong> kWh</td>
                 <td>${efficiencyBadge}</td>
@@ -172,36 +192,30 @@ async function loadTripsTable() {
                     </button>
                 </td>
             `;
-            
             tbody.appendChild(row);
         });
         
-        // Destruir DataTable anterior si existe
-        if (dataTable) {
-            dataTable.destroy();
-        }
-        
-        // INICIALIZAR DATATABLE CON BOTóN PERSONALIZADO DE COSTES
+        // 4. Reinicializar DataTable con TUS ajustes originales
         dataTable = $('#tripsTable').DataTable({
             pageLength: 25,
             lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, "Todos"]],
             order: [[0, 'desc']],
             language: {
-						"sProcessing": "Procesando...",
-						"sLengthMenu": "Mostrar _MENU_ registros",
-						"sZeroRecords": "No se encontraron resultados",
-						"sEmptyTable": "Ningún dato disponible en esta tabla",
-						"sInfo": "Mostrando _START_ a _END_ de _TOTAL_ registros",
-						"sInfoEmpty": "Mostrando 0 a 0 de 0 registros",
-						"sInfoFiltered": "(filtrado de _MAX_ registros totales)",
-						"sSearch": "Buscar:",
-						"oPaginate": {
-										"sFirst": "Primero",
-										"sLast": "Último",
-										"sNext": "Siguiente",
-										"sPrevious": "Anterior"
-									}
-					},
+                "sProcessing": "Procesando...",
+                "sLengthMenu": "Mostrar _MENU_ registros",
+                "sZeroRecords": "No se encontraron resultados",
+                "sEmptyTable": "Ningún dato disponible en esta tabla",
+                "sInfo": "Mostrando _START_ a _END_ de _TOTAL_ registros",
+                "sInfoEmpty": "Mostrando 0 a 0 de 0 registros",
+                "sInfoFiltered": "(filtrado de _MAX_ registros totales)",
+                "sSearch": "Buscar:",
+                "oPaginate": {
+                    "sFirst": "Primero",
+                    "sLast": "Último",
+                    "sNext": "Siguiente",
+                    "sPrevious": "Anterior"
+                }
+            },
             dom: 'Bfrtip',
             buttons: [
                 {
@@ -229,21 +243,15 @@ async function loadTripsTable() {
                     extend: 'print',
                     text: '<i class="bi bi-printer me-1"></i> Imprimir',
                     className: 'btn btn-byd'
-                },                
+                }
             ],
-            initComplete: function() {
-                updatePageInfo();
-            },
-            drawCallback: function() {
-                updatePageInfo();
-            }
+            initComplete: function() { updatePageInfo(); },
+            drawCallback: function() { updatePageInfo(); }
         });
-        
-        updatePageInfo();
         
     } catch (error) {
         console.error('Error cargando viajes:', error);
-        showToast('Error cargando viajes', 'error');
+        if (typeof showToast === 'function') showToast('Error cargando viajes', 'error');
     }
 }
 
@@ -281,7 +289,7 @@ function updatePageInfo() {
 
 async function showTripDetails(tripId) {
     try {
-        const response = await fetch(`/api/trips?limit=10000`);
+        const response = await fetch(`/api/trips?limit=10000&order=DESC&_=${new Date().getTime()}`);
         const trips = await response.json();
         const trip = trips.find(t => t.id === tripId);
         
@@ -293,7 +301,7 @@ async function showTripDetails(tripId) {
         const startDate = new Date(trip.start_time);
         const endDate = new Date(trip.end_time);
         const durationHours = (trip.duration / 3600).toFixed(1);
-        const cost = (trip.electricity * 0.15).toFixed(2);
+        const cost = (trip.electricity * getElectricityPrice()).toFixed(2);
         
         const detailsHtml = `
             <div class="row">
@@ -579,7 +587,7 @@ function loadDetailedStats() {
                 <div class="card-body text-center">
                     <h6><i class="bi bi-arrow-up"></i> Mejor Eficiencia</h6>
                     <h3 class="text-success">${general.max_efficiency ? general.max_efficiency.toFixed(2) : '0.00'}</h3>
-                    <p class="text-muted">km/kWh</p>
+                    <p class="text-muted">km/kWh (viajes ≥ 5 km)</p>
                 </div>
             </div>
         </div>
@@ -588,7 +596,7 @@ function loadDetailedStats() {
                 <div class="card-body text-center">
                     <h6><i class="bi bi-arrow-down"></i> Peor Eficiencia</h6>
                     <h3 class="text-danger">${general.min_efficiency ? general.min_efficiency.toFixed(2) : '0.00'}</h3>
-                    <p class="text-muted">km/kWh</p>
+                    <p class="text-muted">km/kWh (viajes ≥ 5 km)</p>
                 </div>
             </div>
         </div>
@@ -596,8 +604,8 @@ function loadDetailedStats() {
             <div class="card">
                 <div class="card-body text-center">
                     <h6><i class="bi bi-calculator"></i> Coste Estimado</h6>
-                    <h3>${((general.total_consumption || 0) * 0.15).toFixed(1)}</h3>
-                    <p class="text-muted">€ (0.15€/kWh)</p>
+                    <h3>${((general.total_consumption || 0) * getElectricityPrice()).toFixed(1)}</h3>
+                    <p class="text-muted">€ (${getElectricityPrice()} €/kWh)</p>
                 </div>
             </div>
         </div>
@@ -1815,6 +1823,145 @@ function initializeEnergyComparison() {
     
     // Actualizar cada 60 segundos
     setInterval(loadEnergyComparison, 60000);
+}
+
+
+// Función para etiquetar o editar el nombre de una ruta
+function editRoute(tripId, currentName) {
+    const newName = prompt("Nombre para este trayecto (ej: Casa-Trabajo, Colegio, etc.):", currentName);
+    
+    // Si el usuario cancela o no escribe nada nuevo, no hacemos nada
+    if (newName === null || newName.trim() === currentName) return;
+
+    fetch(`/api/trips/${tripId}/route`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ route_name: newName.trim() })
+    })
+    .then(response => response.json())
+	.then(data => {
+        if (data.success) {
+            // 1. Forzamos la recarga de los datos desde el servidor
+            loadTripsTable(); 
+            
+            // 2. Opcional: Si usas el sistema de avisos (Toasts)
+            if (typeof showToast === 'function') {
+                showToast('Ruta actualizada correctamente');
+            }
+        } else {
+            alert("Error al guardar: " + data.error);
+        }
+    })
+    .catch(error => {
+        console.error('Error:', error);
+        showToast('Error de conexión', 'error');
+    });
+}
+
+
+// Cargar reglas desde la base de datos
+async function loadRules() {
+    try {
+        const response = await fetch('/api/rules');
+        const rules = await response.json();
+        const tbody = document.getElementById('rulesBody');
+        tbody.innerHTML = '';
+
+        rules.forEach(rule => {
+            tbody.innerHTML += `
+                <tr>
+                    <td><strong>${rule.name}</strong></td>
+                    <td>${rule.min_dist} - ${rule.max_dist} km</td>
+                    <td>${rule.start_hour} a ${rule.end_hour}</td>
+                    <td>
+                        <button class="btn btn-sm btn-outline-danger" onclick="deleteRule(${rule.id})">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </td>
+                </tr>
+            `;
+        });
+    } catch (error) {
+        console.error('Error cargando reglas:', error);
+    }
+}
+
+// Guardar nueva regla
+document.getElementById('ruleForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const rule = {
+        name: document.getElementById('ruleName').value,
+        min_dist: parseFloat(document.getElementById('minDist').value),
+        max_dist: parseFloat(document.getElementById('maxDist').value),
+        start_hour: document.getElementById('startHour').value,
+        end_hour: document.getElementById('endHour').value
+    };
+
+    const response = await fetch('/api/rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rule)
+    });
+
+    if (response.ok) {
+        document.getElementById('ruleForm').reset();
+        loadRules();
+        showToast('Regla guardada correctamente');
+    }
+});
+
+// Borrar regla
+async function deleteRule(id) {
+    if (!confirm('¿Seguro que quieres eliminar esta regla?')) return;
+    const response = await fetch(`/api/rules/${id}`, { method: 'DELETE' });
+    if (response.ok) loadRules();
+}
+
+
+// Función para aplicar las reglas de automatización a los viajes
+async function applyRules() {
+    try {
+        // Mostramos un mensaje de "Procesando" para que el usuario sepa que está trabajando
+        Swal.fire({
+            title: 'Procesando rutas...',
+            text: 'Estamos analizando tus viajes según tus reglas.',
+            allowOutsideClick: false,
+            didOpen: () => {
+                Swal.showLoading();
+            }
+        });
+
+        // Llamada al servidor (crearemos este endpoint en el siguiente paso)
+        const response = await fetch('/api/rules/apply', { 
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        
+        const result = await response.json();
+
+        if (result.success) {
+            // Si todo ha ido bien, refrescamos la tabla de viajes para ver los nombres nuevos
+            await loadTripsTable(); 
+            
+            Swal.fire({
+                title: '¡Completado!',
+                text: `Se han identificado y etiquetado ${result.updated} viajes nuevos.`,
+                icon: 'success'
+            });
+        } else {
+            throw new Error(result.error || 'Error desconocido');
+        }
+
+    } catch (error) {
+        console.error('Error al aplicar reglas:', error);
+        Swal.fire({
+            title: 'Atención',
+            text: 'El motor de reglas está listo en la interfaz, pero aún necesitamos programar la lógica en el servidor.',
+            icon: 'info'
+        });
+    }
 }
 
 // ============================================

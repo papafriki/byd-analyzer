@@ -7,6 +7,13 @@ services:
     environment:
       - TZ=${TZ:-Europe/Madrid}
       - FLASK_ENV=production
+      - ELECTRICITY_PRICE=${ELECTRICITY_PRICE:-0.15}
+      - GASOLINE_PRICE=${GASOLINE_PRICE:-1.50}
+      - DIESEL_PRICE=${DIESEL_PRICE:-1.40}
+      - GASOLINE_CONSUMPTION=${GASOLINE_CONSUMPTION:-7.0}
+      - DIESEL_CONSUMPTION=${DIESEL_CONSUMPTION:-5.5}
+      - CO2_GASOLINE=${CO2_GASOLINE:-120}
+      - CO2_DIESEL=${CO2_DIESEL:-95}
     volumes:
       - ./data:/app/data:rw
       - ./uploads:/app/uploads:rw

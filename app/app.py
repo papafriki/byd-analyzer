@@ -56,7 +56,26 @@ def init_database():
         trips_added INTEGER
     )
     ''')
-    
+    # Añadir columna route_name si no existe
+    try:
+        cursor.execute("ALTER TABLE trips ADD COLUMN route_name TEXT")
+        print("   - Columna 'route_name' añadida con éxito.")
+    except sqlite3.OperationalError:
+        # Si ya existe, dará un error, así que lo ignoramos silenciosamente
+        pass
+        
+    # TABLA Reglas de automatización
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS route_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            min_dist REAL,
+            max_dist REAL,
+            start_hour TEXT,  -- Formato "HH:MM"
+            end_hour TEXT     -- Formato "HH:MM"
+        )
+    ''')
+        
     conn.commit()
     conn.close()
     print("✅ Base de datos inicializada")
@@ -105,9 +124,9 @@ def process_database_file(filepath, filename):
             conn_byd.close()
             return {"status": "error", "message": f"Columna '{col}' no encontrada en el archivo"}
     
-    # Calcular eficiencia con umbral de 0.1 kWh
+    # Con 0.1 kWh o menos el coche no da precision suficiente: eficiencia sin dato
     df['efficiency'] = df.apply(
-        lambda row: row['trip'] / row['electricity'] if row['electricity'] > 0.1 else 7.0,
+        lambda row: row['trip'] / row['electricity'] if row['electricity'] > 0.1 else None,
         axis=1
     )
     
@@ -211,11 +230,12 @@ def process_database_file(filepath, filename):
     }
 
 def get_all_trips(limit=None, order="DESC"):
-    """Obtiene todos los viajes ordenados por timestamp UNIX"""
+    """Obtiene todos los viajes ordenados por timestamp UNIX incluyendo el nombre de ruta"""
     conn = sqlite3.connect('data/historical.db')
     
     order_sql = "DESC" if order.upper() == "DESC" else "ASC"
     
+    # Hemos añadido route_name a la consulta
     query = f'''
     SELECT 
         id,
@@ -227,8 +247,9 @@ def get_all_trips(limit=None, order="DESC"):
         trip, 
         electricity, 
         fuel, 
-        efficiency,
-        ROUND(trip / (duration / 3600.0), 1) as avg_speed
+        CASE WHEN electricity > 0.1 THEN trip / electricity END as efficiency,
+        ROUND(trip / (duration / 3600.0), 1) as avg_speed,
+        route_name
     FROM trips 
     ORDER BY start_timestamp {order_sql}
     '''
@@ -238,7 +259,8 @@ def get_all_trips(limit=None, order="DESC"):
     
     df = pd.read_sql_query(query, conn)
     conn.close()
-    return df
+    # Los huecos deben salir como null: NaN no es JSON valido
+    return df.astype(object).where(df.notnull(), None)
 
 def get_consumption_stats():
     """Obtiene estadísticas de consumo detalladas"""
@@ -250,10 +272,12 @@ def get_consumption_stats():
         COUNT(*) as total_trips,
         COALESCE(SUM(trip), 0) as total_distance,
         COALESCE(SUM(electricity), 0) as total_consumption,
-        COALESCE(AVG(efficiency), 0) as avg_efficiency,
-        COALESCE(MIN(efficiency), 0) as min_efficiency,
-        COALESCE(MAX(efficiency), 0) as max_efficiency,
-        COALESCE(AVG(trip / (duration / 3600.0)), 0) as avg_speed
+        -- Medias reales: total entre total, no media de los viajes
+        COALESCE(SUM(trip) / NULLIF(SUM(electricity), 0), 0) as avg_efficiency,
+        -- Mejor y peor: solo viajes de 5 km o mas, los cortos dan valores absurdos
+        COALESCE(MIN(CASE WHEN trip >= 5 AND electricity > 0.1 THEN trip / electricity END), 0) as min_efficiency,
+        COALESCE(MAX(CASE WHEN trip >= 5 AND electricity > 0.1 THEN trip / electricity END), 0) as max_efficiency,
+        COALESCE(SUM(trip) / NULLIF(SUM(duration) / 3600.0, 0), 0) as avg_speed
     FROM trips
     ''')
     
@@ -267,7 +291,7 @@ def get_consumption_stats():
             ELSE 'Largos (>20km)'
         END as distance_category,
         COUNT(*) as count,
-        AVG(efficiency) as avg_efficiency,
+        SUM(trip) / NULLIF(SUM(electricity), 0) as avg_efficiency,
         AVG(electricity) as avg_consumption
     FROM trips 
     WHERE trip > 0
@@ -288,11 +312,10 @@ def get_consumption_stats():
         COUNT(*) as trip_count,
         SUM(trip) as total_distance,
         SUM(electricity) as total_consumption,
-        AVG(efficiency) as avg_efficiency
+        SUM(trip) / NULLIF(SUM(electricity), 0) as avg_efficiency
     FROM trips
     GROUP BY month_str
     ORDER BY month_str DESC
-    LIMIT 12
     ''')
     
     monthly_data = cursor.fetchall()
@@ -307,7 +330,8 @@ def get_consumption_stats():
             "avg_efficiency": stats_row[3] or 0,
             "min_efficiency": stats_row[4] or 0,
             "max_efficiency": stats_row[5] or 0,
-            "avg_speed": stats_row[6] or 0
+            "avg_speed": stats_row[6] or 0,
+            "electricity_price": float(os.getenv('ELECTRICITY_PRICE', 0.15))
         },
         "by_distance": [
             [row[0], row[1], row[2]] for row in by_distance
@@ -645,11 +669,10 @@ def api_monthly():
             COUNT(*) as trip_count,
             SUM(trip) as total_distance,
             SUM(electricity) as total_consumption,
-            AVG(efficiency) as avg_efficiency
+            SUM(trip) / NULLIF(SUM(electricity), 0) as avg_efficiency
         FROM trips
         GROUP BY month_str
         ORDER BY month_str DESC
-        LIMIT 12
         ''')
         
         monthly_data = cursor.fetchall()
@@ -670,6 +693,60 @@ def api_monthly():
     except Exception as e:
         print(f"❌ Error en /api/monthly: {e}")
         return jsonify([]), 200
+
+# Obtener todas las reglas
+@app.route('/api/rules', methods=['GET'])
+def get_rules():
+    try:
+        conn = sqlite3.connect('data/historical.db')
+        conn.row_factory = sqlite3.Row # Esto ayuda a que el JS reciba bien los datos
+        cursor = conn.cursor()
+        cursor.execute('SELECT * FROM route_rules')
+        rules = [dict(row) for row in cursor.fetchall()]
+        conn.close()
+        return jsonify(rules)
+    except Exception as e:
+        print(f"❌ ERROR en get_rules: {str(e)}")
+        return jsonify([]), 500
+
+# Guardar una nueva regla
+@app.route('/api/rules', methods=['POST'])
+def add_rule():
+    try:
+        data = request.json
+        # Usamos la ruta directa para asegurar que apunta a la misma BD que init_database
+        conn = sqlite3.connect('data/historical.db')
+        cursor = conn.cursor()
+        
+        cursor.execute('''
+            INSERT INTO route_rules (name, min_dist, max_dist, start_hour, end_hour)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (
+            data['name'], 
+            float(data['min_dist']), # Forzamos a que sea número
+            float(data['max_dist']), # Forzamos a que sea número
+            data['start_hour'], 
+            data['end_hour']
+        ))
+        
+        conn.commit()
+        conn.close()
+        return jsonify({"success": True})
+    except Exception as e:
+        # ESTO ES VITAL: Ahora verás el error real en el log del contenedor
+        print(f"❌ ERROR CRÍTICO EN ADD_RULE: {str(e)}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+# Borrar una regla
+@app.route('/api/rules/<int:rule_id>', methods=['DELETE'])
+def delete_rule(rule_id):
+    conn = sqlite3.connect('data/historical.db')
+    cursor = conn.cursor()
+    cursor.execute('DELETE FROM route_rules WHERE id = ?', (rule_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True})
+
 
 @app.route('/api/db_status')
 def api_db_status():
@@ -1098,7 +1175,84 @@ def api_system_status():
         print(f"❌ Error en /api/system/status: {e}")
         return jsonify({"error": str(e)}), 500
 
-# ========== INICIALIZACIóN ==========
+# ========== ETIQUETAR VIAJES ==========
+@app.route('/api/trips/<int:trip_id>/route', methods=['POST'])
+def update_trip_route(trip_id):
+    """Actualiza el nombre de la ruta de un viaje específico"""
+    try:
+        data = request.json
+        route_name = data.get('route_name', '').strip()
+        
+        conn = sqlite3.connect('data/historical.db')
+        cursor = conn.cursor()
+        
+        cursor.execute("UPDATE trips SET route_name = ? WHERE id = ?", (route_name, trip_id))
+        
+        conn.commit()
+        conn.close()
+        
+        return jsonify({"success": True, "message": "Ruta actualizada"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ========== APLICAR REGLAS DE VIAJES ==========
+@app.route('/api/rules/apply', methods=['POST'])
+def apply_rules():
+    try:
+        conn = sqlite3.connect('data/historical.db')
+        cursor = conn.cursor()
+        
+        # 1. Obtener reglas
+        cursor.execute('SELECT name, min_dist, max_dist, start_hour, end_hour FROM route_rules')
+        rules = cursor.fetchall()
+        
+        # 2. Obtener viajes sin nombre
+        cursor.execute('SELECT id, trip, start_datetime FROM trips WHERE route_name IS NULL OR route_name = ""')
+        trips = cursor.fetchall()
+        
+        updated_count = 0
+        print(f"DEBUG: Procesando {len(trips)} viajes con {len(rules)} reglas.")
+
+        for trip_id, distance, start_dt in trips:
+            if not start_dt: continue
+            
+            # --- LIMPIEZA DE HORA ---
+            # Si start_dt es "2024-05-20 08:30:00", queremos "08:30"
+            try:
+                # Buscamos la parte de la hora (XX:XX) con una expresión simple
+                import re
+                time_match = re.search(r'(\d{2}:\d{2})', str(start_dt))
+                if not time_match: continue
+                trip_hour = time_match.group(1)
+            except Exception as e:
+                print(f"Error parseando hora {start_dt}: {e}")
+                continue
+
+            for rule_name, min_d, max_d, s_hour, e_hour in rules:
+                # Comparamos
+                # 1. Distancia (con margen de 0.05 por si acaso)
+                dist_ok = (min_d - 0.05) <= distance <= (max_d + 0.05)
+                
+                # 2. Hora (comparación de strings "08:30" >= "08:00")
+                time_ok = s_hour <= trip_hour <= e_hour
+                
+                if dist_ok and time_ok:
+                    cursor.execute('UPDATE trips SET route_name = ? WHERE id = ?', (rule_name, trip_id))
+                    updated_count += 1
+                    break 
+                    
+        conn.commit()
+        conn.close()
+        return jsonify({"success": True, "updated": updated_count})
+        
+    except Exception as e:
+        print(f"❌ ERROR en apply_rules: {str(e)}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+
+# ========== INICIALIZACIÓN ==========
 
 if __name__ == '__main__':
     print("=" * 50)
