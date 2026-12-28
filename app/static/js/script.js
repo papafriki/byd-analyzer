@@ -10,6 +10,7 @@ let currentBackupFile = null;
 let backupFileInfo = null;
 let currentEnergyData = null; 
 let customCalculation = false;
+let currentPeriod = { type: 'all', from: '', to: '' };
 
 // Inicializar al cargar
 document.addEventListener('DOMContentLoaded', function() {
@@ -19,6 +20,7 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 function initializeApp() { 
+    setupPeriodFilter();
     loadDashboardStats();
     loadTripsTable();
     setupUpload();
@@ -83,8 +85,126 @@ function getElectricityPrice() {
     return allStats?.general?.electricity_price ?? 0.15;
 }
 
+// ===== PERIODO =====
+function toDateInput(date) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function formatDay(isoDay) {
+    return isoDay.split('-').reverse().join('/');
+}
+
+// Parámetros de fecha para la API: '' si se muestran todos los viajes
+function periodQuery(prefix) {
+    const params = new URLSearchParams();
+    if (currentPeriod.from) params.set('from', currentPeriod.from);
+    if (currentPeriod.to) params.set('to', currentPeriod.to);
+    const query = params.toString();
+    return query ? prefix + query : '';
+}
+
+function setupPeriodFilter() {
+    document.querySelectorAll('[data-period]').forEach(button => {
+        button.addEventListener('click', () => selectPeriod(button.dataset.period));
+    });
+    
+    const form = document.getElementById('periodCustom');
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const from = document.getElementById('periodFrom').value;
+        const to = document.getElementById('periodTo').value;
+        if (from > to) {
+            showToast('La fecha inicial es posterior a la final', 'warning');
+            return;
+        }
+        applyPeriod({ type: 'custom', from, to });
+    });
+}
+
+function selectPeriod(type) {
+    const today = new Date();
+    const year = today.getFullYear();
+    
+    document.getElementById('periodCustom').classList.toggle('d-none', type !== 'custom');
+    markPeriodButton(type);
+    
+    if (type === 'month') {
+        applyPeriod({ type, from: toDateInput(new Date(year, today.getMonth(), 1)), to: toDateInput(today) });
+    } else if (type === 'year') {
+        applyPeriod({ type, from: `${year}-01-01`, to: toDateInput(today) });
+    } else if (type === 'all') {
+        applyPeriod({ type, from: '', to: '' });
+    } else {
+        // Fechas a elegir: se aplican al pulsar "Ver"
+        const from = document.getElementById('periodFrom');
+        const to = document.getElementById('periodTo');
+        if (!from.value) from.value = currentPeriod.from || `${year}-01-01`;
+        if (!to.value) to.value = currentPeriod.to || toDateInput(today);
+        from.focus();
+    }
+}
+
+function markPeriodButton(type) {
+    document.querySelectorAll('[data-period]').forEach(button => {
+        const active = button.dataset.period === type;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active);
+    });
+}
+
+function applyPeriod(period) {
+    currentPeriod = period;
+    loadDashboardStats();
+    loadTripsTable();
+}
+
+// Diferencia con el mismo periodo del año anterior
+function showComparison() {
+    const note = document.getElementById('periodNote');
+    const cmp = allStats.comparison;
+    const now = allStats.general;
+    const rows = {
+        statTripsCompare: ['total_trips', 0, 0],
+        statDistanceCompare: ['total_distance', 0, 0],
+        statConsumptionCompare: ['total_consumption', 0, 0],
+        statEfficiencyCompare: ['avg_efficiency', 2, 1]
+    };
+    
+    Object.entries(rows).forEach(([id, [field, decimals, isBetterHigher]]) => {
+        const el = document.getElementById(id);
+        const before = cmp?.available ? cmp.general[field] : 0;
+        el.className = 'stat-compare';
+        el.innerHTML = '';
+        if (!before || !now.total_trips) return;
+        
+        const change = (now[field] - before) / before * 100;
+        const icon = change > 0 ? 'arrow-up' : change < 0 ? 'arrow-down' : 'dash';
+        if (isBetterHigher && Math.abs(change) >= 0.5) {
+            el.classList.add(change > 0 ? 'text-success' : 'text-danger');
+        }
+        el.innerHTML = `<i class="bi bi-${icon}"></i> ${Math.abs(change).toFixed(0)} % · antes ${before.toFixed(decimals)}`;
+    });
+    
+    if (!currentPeriod.from) {
+        note.textContent = 'Todos los viajes registrados.';
+    } else if (!now.total_trips) {
+        note.textContent = `Sin viajes del ${formatDay(currentPeriod.from)} al ${formatDay(currentPeriod.to)}. Puede que falte subir el último archivo del coche.`;
+    } else {
+        const range = `Del ${formatDay(currentPeriod.from)} al ${formatDay(cmp.current_to)}`;
+        if (cmp.available) {
+            note.textContent = `${range}, comparado con el mismo periodo del año anterior (del ${formatDay(cmp.from)} al ${formatDay(cmp.to)}).`;
+        } else if (cmp.first_day) {
+            note.textContent = `${range}. No se compara con el año anterior porque solo hay viajes desde el ${formatDay(cmp.first_day)}.`;
+        } else {
+            note.textContent = `${range}. No hubo viajes en el mismo periodo del año anterior.`;
+        }
+    }
+}
+
 // ===== DASHBOARD =====
 async function loadDashboardStats() {
+    const period = currentPeriod;
     try {
         // Mostrar spinners mientras carga
         const statIds = ['statTrips', 'statDistance', 'statConsumption', 'statEfficiency'];
@@ -93,14 +213,19 @@ async function loadDashboardStats() {
             if (el) el.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
         });
         
-        const response = await fetch('/api/consumption');
-        allStats = await response.json();
+        const response = await fetch('/api/consumption' + periodQuery('?'));
+        const stats = await response.json();
+        if (period !== currentPeriod) return; // Se cambió de periodo mientras cargaba
+        allStats = stats;
         
         const general = allStats.general;
         document.getElementById('statTrips').textContent = general.total_trips || 0;
         document.getElementById('statDistance').textContent = general.total_distance ? general.total_distance.toFixed(0) : 0;
         document.getElementById('statConsumption').textContent = general.total_consumption ? general.total_consumption.toFixed(0) : 0;
         document.getElementById('statEfficiency').textContent = general.avg_efficiency ? general.avg_efficiency.toFixed(1) : '0.0';
+        document.getElementById('statConsumption100').textContent = 
+            general.avg_efficiency ? `${(100 / general.avg_efficiency).toFixed(1)} kWh/100 km` : '';
+        showComparison();
         
         loadMonthlyChart();
         loadDistanceChart();
@@ -115,10 +240,12 @@ async function loadDashboardStats() {
 
 // ===== VIAJES (DataTable con botón personalizado de costes) =====
 async function loadTripsTable() {
+    const period = currentPeriod;
     try {
         // 1. Petición con timestamp para forzar al navegador a traer datos nuevos
-        const response = await fetch(`/api/trips?limit=10000&order=DESC&_=${new Date().getTime()}`);
+        const response = await fetch(`/api/trips?limit=10000&order=DESC&_=${new Date().getTime()}${periodQuery('&')}`);
         const trips = await response.json();
+        if (period !== currentPeriod) return;
         
         // 2. IMPORTANTE: Destruir la instancia de DataTable si ya existe
         if ($.fn.DataTable.isDataTable('#tripsTable')) {
@@ -147,7 +274,7 @@ async function loadTripsTable() {
                 <tr>
                     <td colspan="9" class="text-center py-4">
                         <i class="bi bi-info-circle me-2"></i>
-                        No hay viajes registrados. Sube un archivo .db para comenzar.
+                        ${currentPeriod.from ? 'No hay viajes en este periodo.' : 'No hay viajes registrados. Sube un archivo .db para comenzar.'}
                     </td>
                 </tr>
             `;
@@ -347,13 +474,28 @@ async function showTripDetails(tripId) {
 }
 
 // ===== CONSUMO =====
+// Quita el gráfico anterior antes de poner un mensaje en su lugar
+function showChartMessage(id, html) {
+    Plotly.purge(id);
+    document.getElementById(id).innerHTML = html;
+}
+
+// Quita el mensaje, si lo hay, antes de dibujar
+function drawChart(id, data, layout) {
+    const el = document.getElementById(id);
+    if (!el.data) el.innerHTML = '';
+    Plotly.newPlot(id, data, layout);
+}
+
 async function loadMonthlyChart() {
+    const period = currentPeriod;
     try {
-        const response = await fetch('/api/monthly');
+        const response = await fetch('/api/monthly' + periodQuery('?'));
         const monthlyData = await response.json();
+        if (period !== currentPeriod) return;
         
         if (monthlyData.length === 0) {
-            document.getElementById('monthlyChart').innerHTML = '<p class="text-center text-muted py-5">No hay datos mensuales disponibles</p>';
+            showChartMessage('monthlyChart', '<p class="text-center text-muted py-5">No hay datos mensuales disponibles</p>');
             return;
         }
         
@@ -381,6 +523,7 @@ async function loadMonthlyChart() {
         
         const layout = {
             title: 'Consumo y Distancia Mensual',
+            xaxis: { type: 'category' },
             yaxis: { title: 'Consumo (kWh)' },
             yaxis2: {
                 title: 'Distancia (km)',
@@ -391,7 +534,7 @@ async function loadMonthlyChart() {
             legend: { x: 0, y: 1.2 }
         };
         
-        Plotly.newPlot('monthlyChart', [trace1, trace2], layout);
+        drawChart('monthlyChart', [trace1, trace2], layout);
     } catch (error) {
         console.error('Error cargando gráfico mensual:', error);
     }
@@ -400,7 +543,7 @@ async function loadMonthlyChart() {
 async function loadDistanceChart() {
     try {
         if (!allStats || !allStats.by_distance || allStats.by_distance.length === 0) {
-            document.getElementById('distanceChart').innerHTML = '<p class="text-center text-muted py-5">No hay datos por distancia</p>';
+            showChartMessage('distanceChart', '<p class="text-center text-muted py-5">No hay datos por distancia</p>');
             return;
         }
         
@@ -439,7 +582,7 @@ async function loadDistanceChart() {
             showlegend: true
         };
         
-        Plotly.newPlot('distanceChart', data, layout);
+        drawChart('distanceChart', data, layout);
     } catch (error) {
         console.error('Error cargando gráfico de distancia:', error);
     }
@@ -448,7 +591,7 @@ async function loadDistanceChart() {
 async function loadEfficiencyChart() {
     try {
         if (!allStats || !allStats.by_distance || allStats.by_distance.length === 0) {
-            document.getElementById('efficiencyChart').innerHTML = '<p class="text-center text-muted py-5">No hay datos de eficiencia</p>';
+            showChartMessage('efficiencyChart', '<p class="text-center text-muted py-5">No hay datos de eficiencia</p>');
             return;
         }
         
@@ -486,19 +629,21 @@ async function loadEfficiencyChart() {
             }
         };
         
-        Plotly.newPlot('efficiencyChart', data, layout);
+        drawChart('efficiencyChart', data, layout);
     } catch (error) {
         console.error('Error cargando gráfico de eficiencia:', error);
     }
 }
 
 async function loadHourlyChart() {
+    const period = currentPeriod;
     try {
-        const response = await fetch('/api/trips?limit=10000');
+        const response = await fetch('/api/trips?limit=10000' + periodQuery('&'));
         const trips = await response.json();
+        if (period !== currentPeriod) return;
         
         if (trips.length === 0) {
-            document.getElementById('hourlyChart').innerHTML = '<p class="text-center text-muted py-5">No hay datos suficientes</p>';
+            showChartMessage('hourlyChart', '<p class="text-center text-muted py-5">No hay datos suficientes</p>');
             return;
         }
         
@@ -512,7 +657,7 @@ async function loadHourlyChart() {
         
         const hasData = hourlyData.some(val => val > 0);
         if (!hasData) {
-            document.getElementById('hourlyChart').innerHTML = '<p class="text-center text-muted py-5">No hay datos por hora</p>';
+            showChartMessage('hourlyChart', '<p class="text-center text-muted py-5">No hay datos por hora</p>');
             return;
         }
         
@@ -559,10 +704,10 @@ async function loadHourlyChart() {
             hovermode: 'closest'
         };
         
-        Plotly.newPlot('hourlyChart', data, layout);
+        drawChart('hourlyChart', data, layout);
     } catch (error) {
         console.error('Error cargando gráfico horario:', error);
-        document.getElementById('hourlyChart').innerHTML = '<p class="text-center text-muted py-5">Error cargando datos</p>';
+        showChartMessage('hourlyChart', '<p class="text-center text-muted py-5">Error cargando datos</p>');
     }
 }
 

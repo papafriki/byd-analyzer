@@ -2,7 +2,7 @@ from flask import Flask, render_template, request, jsonify, send_file
 import os
 import sqlite3
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, date, timedelta
 import hashlib
 import shutil
 import pytz
@@ -229,11 +229,40 @@ def process_database_file(filepath, filename):
         "file_was_new": not file_exists
     }
 
-def get_all_trips(limit=None, order="DESC"):
+def read_period():
+    """Lee ?from=AAAA-MM-DD&to=AAAA-MM-DD. Sin parámetros: todos los viajes"""
+    start = request.args.get('from') or None
+    end = request.args.get('to') or None
+    start = date.fromisoformat(start) if start else None
+    end = date.fromisoformat(end) if end else None
+    if start and end and start > end:
+        raise ValueError("La fecha inicial es posterior a la final")
+    return start, end
+
+def period_where(start, end):
+    """Condición SQL y parámetros del periodo (ambos días incluidos)"""
+    conditions, params = [], []
+    if start:
+        conditions.append("start_datetime >= ?")
+        params.append(start.isoformat())
+    if end:
+        conditions.append("start_datetime < ?")
+        params.append((end + timedelta(days=1)).isoformat())
+    return " AND ".join(conditions) or "1=1", params
+
+def one_year_before(day):
+    try:
+        return day.replace(year=day.year - 1)
+    except ValueError:  # 29 de febrero
+        return day.replace(year=day.year - 1, day=28)
+
+def get_all_trips(limit=None, order="DESC", start=None, end=None):
     """Obtiene todos los viajes ordenados por timestamp UNIX incluyendo el nombre de ruta"""
     conn = sqlite3.connect('data/historical.db')
     
     order_sql = "DESC" if order.upper() == "DESC" else "ASC"
+    
+    where, params = period_where(start, end)
     
     # Hemos añadido route_name a la consulta
     query = f'''
@@ -251,23 +280,22 @@ def get_all_trips(limit=None, order="DESC"):
         ROUND(trip / (duration / 3600.0), 1) as avg_speed,
         route_name
     FROM trips 
+    WHERE {where}
     ORDER BY start_timestamp {order_sql}
     '''
     
     if limit:
         query += f' LIMIT {limit}'
     
-    df = pd.read_sql_query(query, conn)
+    df = pd.read_sql_query(query, conn, params=params)
     conn.close()
     # Los huecos deben salir como null: NaN no es JSON valido
     return df.astype(object).where(df.notnull(), None)
 
-def get_consumption_stats():
-    """Obtiene estadísticas de consumo detalladas"""
-    conn = sqlite3.connect('data/historical.db')
-    cursor = conn.cursor()
-    
-    cursor.execute('''
+def get_general_stats(cursor, start=None, end=None):
+    """Totales y medias de un periodo"""
+    where, params = period_where(start, end)
+    cursor.execute(f'''
     SELECT 
         COUNT(*) as total_trips,
         COALESCE(SUM(trip), 0) as total_distance,
@@ -279,11 +307,56 @@ def get_consumption_stats():
         COALESCE(MAX(CASE WHEN trip >= 5 AND electricity > 0.1 THEN trip / electricity END), 0) as max_efficiency,
         COALESCE(SUM(trip) / NULLIF(SUM(duration) / 3600.0, 0), 0) as avg_speed
     FROM trips
-    ''')
+    WHERE {where}
+    ''', params)
     
-    stats_row = cursor.fetchone()
+    row = cursor.fetchone()
+    return {
+        "total_trips": row[0] or 0,
+        "total_distance": row[1] or 0,
+        "total_consumption": row[2] or 0,
+        "avg_efficiency": row[3] or 0,
+        "min_efficiency": row[4] or 0,
+        "max_efficiency": row[5] or 0,
+        "avg_speed": row[6] or 0
+    }
+
+def get_year_comparison(cursor, start, end):
+    """Mismo periodo del año anterior, solo si es comparable"""
+    if not start:
+        return None
     
-    cursor.execute('''
+    cursor.execute('SELECT MIN(start_datetime), MAX(start_datetime) FROM trips')
+    first, last = cursor.fetchone()
+    if not first:
+        return None
+    first_day = date.fromisoformat(first[:10])
+    last_day = date.fromisoformat(last[:10])
+    
+    # Un periodo en curso se compara solo hasta el último día con datos
+    end = min(end, last_day) if end else last_day
+    if end < start:
+        return None
+    
+    prev_start, prev_end = one_year_before(start), one_year_before(end)
+    result = {"from": prev_start.isoformat(), "to": prev_end.isoformat(), "current_to": end.isoformat()}
+    if prev_start < first_day:
+        # Faltan días del año anterior: comparar engañaría
+        return {**result, "available": False, "first_day": first_day.isoformat()}
+    
+    general = get_general_stats(cursor, prev_start, prev_end)
+    return {**result, "available": general["total_trips"] > 0, "general": general}
+
+def get_consumption_stats(start=None, end=None):
+    """Obtiene estadísticas de consumo detalladas"""
+    conn = sqlite3.connect('data/historical.db')
+    cursor = conn.cursor()
+    
+    where, params = period_where(start, end)
+    general = get_general_stats(cursor, start, end)
+    comparison = get_year_comparison(cursor, start, end)
+    
+    cursor.execute(f'''
     SELECT 
         CASE 
             WHEN trip < 5 THEN 'Cortos (<5km)'
@@ -294,7 +367,7 @@ def get_consumption_stats():
         SUM(trip) / NULLIF(SUM(electricity), 0) as avg_efficiency,
         AVG(electricity) as avg_consumption
     FROM trips 
-    WHERE trip > 0
+    WHERE trip > 0 AND {where}
     GROUP BY distance_category
     ORDER BY 
         CASE distance_category
@@ -302,11 +375,11 @@ def get_consumption_stats():
             WHEN 'Medios (5-20km)' THEN 2
             ELSE 3
         END
-    ''')
+    ''', params)
     
     by_distance = cursor.fetchall()
     
-    cursor.execute('''
+    cursor.execute(f'''
     SELECT 
         strftime('%Y-%m', start_datetime) as month_str,
         COUNT(*) as trip_count,
@@ -314,23 +387,19 @@ def get_consumption_stats():
         SUM(electricity) as total_consumption,
         SUM(trip) / NULLIF(SUM(electricity), 0) as avg_efficiency
     FROM trips
+    WHERE {where}
     GROUP BY month_str
     ORDER BY month_str DESC
-    ''')
+    ''', params)
     
     monthly_data = cursor.fetchall()
     
     conn.close()
     
     return {
+        "comparison": comparison,
         "general": {
-            "total_trips": stats_row[0] or 0,
-            "total_distance": stats_row[1] or 0,
-            "total_consumption": stats_row[2] or 0,
-            "avg_efficiency": stats_row[3] or 0,
-            "min_efficiency": stats_row[4] or 0,
-            "max_efficiency": stats_row[5] or 0,
-            "avg_speed": stats_row[6] or 0,
+            **general,
             "electricity_price": float(os.getenv('ELECTRICITY_PRICE', 0.15))
         },
         "by_distance": [
@@ -482,6 +551,11 @@ def index():
 def api_trips():
     """API: Obtener viajes"""
     try:
+        start, end = read_period()
+    except ValueError as e:
+        return jsonify({"error": f"Periodo no válido: {e}"}), 400
+    
+    try:
         limit = request.args.get('limit', 100)
         order = request.args.get('order', 'DESC')
         
@@ -489,7 +563,9 @@ def api_trips():
         
         trips_df = get_all_trips(
             limit=int(limit) if limit != '10000' else None,
-            order=order
+            order=order,
+            start=start,
+            end=end
         )
         return jsonify(trips_df.to_dict(orient='records'))
     except Exception as e:
@@ -500,7 +576,12 @@ def api_trips():
 def api_consumption():
     """API: Estadísticas de consumo detalladas"""
     try:
-        stats = get_consumption_stats()
+        start, end = read_period()
+    except ValueError as e:
+        return jsonify({"error": f"Periodo no válido: {e}"}), 400
+    
+    try:
+        stats = get_consumption_stats(start, end)
         return jsonify(stats)
     except Exception as e:
         print(f"❌ Error en /api/consumption: {e}")
@@ -660,10 +741,15 @@ def api_energy_costs():
 def api_monthly():
     """API: Datos mensuales para gráficos"""
     try:
+        where, params = period_where(*read_period())
+    except ValueError as e:
+        return jsonify({"error": f"Periodo no válido: {e}"}), 400
+    
+    try:
         conn = sqlite3.connect('data/historical.db')
         cursor = conn.cursor()
         
-        cursor.execute('''
+        cursor.execute(f'''
         SELECT 
             strftime('%Y-%m', start_datetime) as month_str,
             COUNT(*) as trip_count,
@@ -671,9 +757,10 @@ def api_monthly():
             SUM(electricity) as total_consumption,
             SUM(trip) / NULLIF(SUM(electricity), 0) as avg_efficiency
         FROM trips
+        WHERE {where}
         GROUP BY month_str
         ORDER BY month_str DESC
-        ''')
+        ''', params)
         
         monthly_data = cursor.fetchall()
         conn.close()
