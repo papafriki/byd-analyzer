@@ -123,6 +123,7 @@ async function loadTripsTable() {
         // 2. IMPORTANTE: Destruir la instancia de DataTable si ya existe
         if ($.fn.DataTable.isDataTable('#tripsTable')) {
             $('#tripsTable').DataTable().destroy();
+            dataTable = null;
         }
         
         const tbody = document.getElementById('tripsBody');
@@ -268,23 +269,20 @@ function changePageSize(size) {
 }
 
 function updatePageInfo() {
-    if (dataTable) {
-        const info = dataTable.page.info();
-        const start = info.start + 1;
-        const end = info.end;
-        const total = info.recordsDisplay;
-        const filtered = info.recordsDisplay !== info.recordsTotal;
-        
-        document.getElementById('currentRange').textContent = 
-            total === 0 ? '0-0' : `${start}-${end}`;
-        document.getElementById('totalCount').textContent = total;
-        
-        let filterText = '';
-        if (filtered) {
-            filterText = `(filtrado de ${info.recordsTotal} total)`;
-        }
-        document.getElementById('filterInfo').textContent = filterText;
-    }
+    if (!dataTable) return;
+    
+    // Estos contadores son opcionales: si no están en la página, no hacer nada
+    const setText = (id, text) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+    
+    const info = dataTable.page.info();
+    const total = info.recordsDisplay;
+    
+    setText('currentRange', total === 0 ? '0-0' : `${info.start + 1}-${info.end}`);
+    setText('totalCount', total);
+    setText('filterInfo', total !== info.recordsTotal ? `(filtrado de ${info.recordsTotal} total)` : '');
 }
 
 async function showTripDetails(tripId) {
