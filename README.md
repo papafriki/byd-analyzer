@@ -18,7 +18,7 @@ Analizador de consumo energético para BYD ATTO con sistema completo de backup/r
 
 | Análisis de consumo | Estadísticas detalladas |
 |---------------------|-----------------|
-| ![Consumo mensual](./screenshots/Consumo_Mensual.png) | ![Subida](./screenshots/Estadisticas_Detalladas.png) |
+| ![Análisis de consumo](./screenshots/Analisis_Consumo.png) | ![Subida](./screenshots/Estadisticas_Detalladas.png) |
 
 | Copia de seguridad | Información sistema |
 |---------------------|-----------------|
@@ -28,7 +28,12 @@ Analizador de consumo energético para BYD ATTO con sistema completo de backup/r
 
 - 📊 **Dashboard completo** con estadísticas en tiempo real
 - 🗺️ **Historial de viajes** con filtros avanzados
-- 📈 **Gráficos interactivos** de consumo y eficiencia
+- 📅 **Selector de periodo** - este mes, este año, todo o las fechas que elijas
+- 🔁 **Comparación con el año anterior** en el mismo periodo, cuando hay datos
+- 📈 **Gráficos interactivos** de consumo en kWh/100 km, por tipo de viaje y por velocidad
+- 📉 **Evolución del consumo** mes a mes
+- 📍 **Trayectos habituales** - las distancias que más repites y su consumo en cada estación
+- 💶 **Comparativa de costes y emisiones** frente a gasolina y diésel
 - 💾 **Sistema de backup** automático (exportar/importar)
 - 🔒 **Procesamiento local** - sin enviar datos a la nube
 - 📱 **Interfaz responsive** - funciona en móvil y desktop
@@ -135,12 +140,19 @@ byd-analyzer/
 - En la aplicación, ve a "Subir Datos" y selecciona el archivo
 
 ### 2. Navegar por la aplicación
-- **Dashboard:** Estadísticas principales y gráficos
+- **Dashboard:** Estadísticas principales, comparación con el año anterior y gráficos
 - **Viajes:** Historial completo con filtros
-- **Consumo:** Análisis detallado de eficiencia
+- **Consumo:** Consumo por tipo de viaje y velocidad, evolución mensual y trayectos habituales
+- **Comparativa:** Ahorro y emisiones frente a gasolina y diésel
 - **Subir Datos:** Cargar nuevos archivos .db
 
-### 3. Sistema de Backup
+### 3. Elegir el periodo
+- Usa los botones **Este mes**, **Este año**, **Todo** o **Fechas**, disponibles en Dashboard, Viajes y Consumo
+- El periodo elegido se aplica a la vez en las tres secciones
+- La evolución del consumo y los trayectos habituales usan siempre todo el historial
+- El coche no guarda la ruta: los trayectos habituales se agrupan solo por distancia
+
+### 4. Sistema de Backup
 - **Exportar:** Ve a "Sistema de Copia de Seguridad" → "Exportar Backup"
 - **Importar:** Sube un archivo `.backup` para restaurar datos
 - ⚠️ **Importante:** La restauración reemplaza todos los datos actuales
@@ -227,6 +239,7 @@ sudo apt install docker-compose -y
 - `GET /api/trips` - Lista de viajes
 - `GET /api/consumption` - Estadísticas
 - `GET /api/monthly` - Datos mensuales
+- `GET /api/usual_trips` - Trayectos habituales
 - `POST /api/upload` - Subir archivo .db
 - `GET /api/backup/export` - Exportar backup
 - `POST /api/backup/import` - Importar backup
