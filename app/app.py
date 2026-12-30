@@ -1,6 +1,7 @@
 from flask import Flask, render_template, request, jsonify, send_file
 import os
 import sqlite3
+import statistics
 import pandas as pd
 from datetime import datetime, date, timedelta
 import hashlib
@@ -347,6 +348,104 @@ def get_year_comparison(cursor, start, end):
     general = get_general_stats(cursor, prev_start, prev_end)
     return {**result, "available": general["total_trips"] > 0, "general": general}
 
+def get_speed_stats(cursor, start=None, end=None):
+    """Consumo según la velocidad media de cada viaje"""
+    where, params = period_where(start, end)
+    cursor.execute(f'''
+    SELECT 
+        CASE 
+            WHEN speed < 20 THEN 0
+            WHEN speed < 30 THEN 1
+            WHEN speed < 40 THEN 2
+            WHEN speed < 60 THEN 3
+            WHEN speed < 80 THEN 4
+            ELSE 5
+        END as speed_group,
+        COUNT(*),
+        SUM(trip),
+        SUM(electricity)
+    FROM (
+        SELECT trip, electricity, trip / (duration / 3600.0) as speed
+        FROM trips
+        WHERE duration > 0 AND trip > 0 AND {where}
+    )
+    GROUP BY speed_group
+    ORDER BY speed_group
+    ''', params)
+    
+    labels = ['<20', '20-30', '30-40', '40-60', '60-80', '>80']
+    return [
+        {
+            "speed": labels[row[0]],
+            "trip_count": row[1],
+            "total_distance": row[2],
+            "kwh_100km": row[3] / row[2] * 100
+        } for row in cursor.fetchall()
+    ]
+
+def get_daily_stats(cursor, start=None, end=None):
+    """Kilómetros de un día normal y del día más largo"""
+    where, params = period_where(start, end)
+    cursor.execute(f'''
+    SELECT date(start_datetime) as day, SUM(trip) as distance
+    FROM trips
+    WHERE {where}
+    GROUP BY day
+    ORDER BY distance
+    ''', params)
+    
+    days = cursor.fetchall()
+    if not days:
+        return {"days": 0, "median": 0, "longest": 0, "longest_day": None}
+    return {
+        "days": len(days),
+        # Mediana: un viaje largo no la dispara, como haría con la media
+        "median": statistics.median(row[1] for row in days),
+        "longest": days[-1][1],
+        "longest_day": days[-1][0]
+    }
+
+def get_usual_trips(limit=6, min_trips=5):
+    """Distancias más repetidas (de medio en medio km) y su consumo por estación"""
+    conn = sqlite3.connect('data/historical.db')
+    cursor = conn.cursor()
+    cursor.execute('''
+    SELECT 
+        ROUND(trip * 2) / 2 as distance,
+        CASE 
+            WHEN strftime('%m', start_datetime) IN ('12', '01', '02') THEN 'winter'
+            WHEN strftime('%m', start_datetime) IN ('03', '04', '05') THEN 'spring'
+            WHEN strftime('%m', start_datetime) IN ('06', '07', '08') THEN 'summer'
+            ELSE 'autumn'
+        END as season,
+        COUNT(*),
+        SUM(trip),
+        SUM(electricity)
+    FROM trips
+    WHERE trip >= 3
+    GROUP BY distance, season
+    ''')
+    
+    usual = {}
+    for distance, season, count, total_km, total_kwh in cursor.fetchall():
+        item = usual.setdefault(distance, {"distance": distance, "trip_count": 0, "km": 0, "kwh": 0, "seasons": {}})
+        item["trip_count"] += count
+        item["km"] += total_km
+        item["kwh"] += total_kwh
+        # Con muy pocos viajes el dato no es fiable
+        item["seasons"][season] = total_kwh / total_km * 100 if count >= min_trips else None
+    conn.close()
+    
+    top = sorted(usual.values(), key=lambda item: -item["trip_count"])[:limit]
+    return [
+        {
+            "distance": item["distance"],
+            "trip_count": item["trip_count"],
+            "kwh_100km": item["kwh"] / item["km"] * 100,
+            "seasons": item["seasons"]
+        } for item in top if item["trip_count"] >= min_trips
+    ]
+
 def get_consumption_stats(start=None, end=None):
     """Obtiene estadísticas de consumo detalladas"""
     conn = sqlite3.connect('data/historical.db')
@@ -355,6 +454,8 @@ def get_consumption_stats(start=None, end=None):
     where, params = period_where(start, end)
     general = get_general_stats(cursor, start, end)
     comparison = get_year_comparison(cursor, start, end)
+    by_speed = get_speed_stats(cursor, start, end)
+    daily = get_daily_stats(cursor, start, end)
     
     cursor.execute(f'''
     SELECT 
@@ -398,6 +499,8 @@ def get_consumption_stats(start=None, end=None):
     
     return {
         "comparison": comparison,
+        "by_speed": by_speed,
+        "daily": daily,
         "general": {
             **general,
             "electricity_price": float(os.getenv('ELECTRICITY_PRICE', 0.15))
@@ -779,6 +882,15 @@ def api_monthly():
         return jsonify(result)
     except Exception as e:
         print(f"❌ Error en /api/monthly: {e}")
+        return jsonify([]), 200
+
+@app.route('/api/usual_trips')
+def api_usual_trips():
+    """API: Trayectos que más se repiten (siempre con todo el historial)"""
+    try:
+        return jsonify(get_usual_trips())
+    except Exception as e:
+        print(f"❌ Error en /api/usual_trips: {e}")
         return jsonify([]), 200
 
 # Obtener todas las reglas

@@ -1114,3 +1114,14 @@ footer p {
     font-size: 0.875rem;
     color: var(--gray-color);
 }
+
+/* ===== TRAYECTOS HABITUALES ===== */
+.usual-trips {
+    overflow-x: auto;
+}
+
+.usual-trips th,
+.usual-trips td {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}

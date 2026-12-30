@@ -106,7 +106,11 @@ function periodQuery(prefix) {
 
 function setupPeriodFilter() {
     document.querySelectorAll('[data-period]').forEach(button => {
-        button.addEventListener('click', () => selectPeriod(button.dataset.period));
+        button.addEventListener('click', () => {
+            // Las fechas se eligen junto al botón que se ha pulsado
+            button.closest('.period-filter').appendChild(document.getElementById('periodCustom'));
+            selectPeriod(button.dataset.period);
+        });
     });
     
     const form = document.getElementById('periodCustom');
@@ -230,7 +234,9 @@ async function loadDashboardStats() {
         loadMonthlyChart();
         loadDistanceChart();
         loadEfficiencyChart();
-        loadHourlyChart();
+        loadSpeedChart();
+        loadTrendChart();
+        loadUsualTrips();
         loadDetailedStats();
         
     } catch (error) {
@@ -484,7 +490,7 @@ function showChartMessage(id, html) {
 function drawChart(id, data, layout) {
     const el = document.getElementById(id);
     if (!el.data) el.innerHTML = '';
-    Plotly.newPlot(id, data, layout);
+    Plotly.newPlot(id, data, layout, { responsive: true });
 }
 
 async function loadMonthlyChart() {
@@ -610,23 +616,25 @@ async function loadEfficiencyChart() {
         });
         
         const categories = efficiencyData.map(d => d[0]);
-        const efficiencies = efficiencyData.map(d => d[2] || 0);
+        const consumption = efficiencyData.map(d => d[2] ? 100 / d[2] : 0);
         
         const data = [{
             x: categories,
-            y: efficiencies,
+            y: consumption,
+            text: consumption.map(v => v.toFixed(1)),
+            textposition: 'outside',
+            cliponaxis: false,
+            customdata: efficiencyData.map(d => d[1]),
+            hovertemplate: '%{x}<br><b>%{y:.1f} kWh/100 km</b><br>%{customdata} viajes<extra></extra>',
             type: 'bar',
-            marker: {
-                color: ['#1e3c72', '#2a5298', '#5a9fff']
-            }
+            marker: { color: '#2a5298' }
         }];
         
         const layout = {
-            title: 'Eficiencia por Tipo de Viaje',
-            yaxis: { 
-                title: 'km/kWh',
-                range: [0, Math.max(...efficiencies) * 1.2]
-            }
+            xaxis: { type: 'category' },
+            yaxis: { title: 'kWh/100 km', gridcolor: 'rgba(0,0,0,0.08)' },
+            margin: { t: 30, r: 20 },
+            bargap: 0.35
         };
         
         drawChart('efficiencyChart', data, layout);
@@ -635,79 +643,105 @@ async function loadEfficiencyChart() {
     }
 }
 
-async function loadHourlyChart() {
-    const period = currentPeriod;
+// Consumo según la velocidad media de los viajes
+function loadSpeedChart() {
+    const speeds = allStats?.by_speed || [];
+    if (speeds.length === 0) {
+        showChartMessage('speedChart', '<p class="text-center text-muted py-5">No hay datos por velocidad</p>');
+        return;
+    }
+    
+    const data = [{
+        x: speeds.map(s => s.speed),
+        y: speeds.map(s => s.kwh_100km),
+        text: speeds.map(s => s.kwh_100km.toFixed(1)),
+        textposition: 'outside',
+        cliponaxis: false,
+        customdata: speeds.map(s => [s.trip_count, s.total_distance]),
+        hovertemplate: '%{x} km/h<br><b>%{y:.1f} kWh/100 km</b><br>%{customdata[0]} viajes · %{customdata[1]:.0f} km<extra></extra>',
+        type: 'bar',
+        marker: { color: '#2a5298' }
+    }];
+    
+    const layout = {
+        xaxis: { type: 'category', title: 'Velocidad media del viaje (km/h)' },
+        yaxis: { title: 'kWh/100 km', gridcolor: 'rgba(0,0,0,0.08)' },
+        margin: { t: 30, r: 20 },
+        bargap: 0.35
+    };
+    
+    drawChart('speedChart', data, layout);
+}
+
+// Evolución del consumo: siempre con todo el historial
+async function loadTrendChart() {
     try {
-        const response = await fetch('/api/trips?limit=10000' + periodQuery('&'));
-        const trips = await response.json();
-        if (period !== currentPeriod) return;
-        
-        if (trips.length === 0) {
-            showChartMessage('hourlyChart', '<p class="text-center text-muted py-5">No hay datos suficientes</p>');
+        const response = await fetch('/api/monthly');
+        const months = (await response.json()).filter(m => m.avg_efficiency > 0).reverse();
+        if (months.length === 0) {
+            showChartMessage('trendChart', '<p class="text-center text-muted py-5">No hay datos mensuales disponibles</p>');
             return;
         }
         
-        const hourlyData = Array(24).fill(0);
-        trips.forEach(trip => {
-            if (trip.start_time) {
-                const hour = new Date(trip.start_time).getHours();
-                hourlyData[hour] += trip.electricity;
-            }
-        });
-        
-        const hasData = hourlyData.some(val => val > 0);
-        if (!hasData) {
-            showChartMessage('hourlyChart', '<p class="text-center text-muted py-5">No hay datos por hora</p>');
-            return;
-        }
-        
-        const hours = Array.from({length: 24}, (_, i) => `${i}:00`);
+        const names = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+        const labels = months.map(m => `${names[Number(m.month.slice(5)) - 1]} ${m.month.slice(2, 4)}`);
+        const values = months.map(m => 100 / m.avg_efficiency);
+        const min = Math.min(...values);
+        const max = Math.max(...values);
         
         const data = [{
-            x: hours,
-            y: hourlyData,
+            x: labels,
+            y: values,
+            // Solo se rotulan el mejor y el peor mes; el resto, al pasar el ratón
+            text: values.map(v => v === min || v === max ? v.toFixed(1) : ''),
+            textposition: values.map(v => v === min ? 'bottom center' : 'top center'),
+            cliponaxis: false,
+            customdata: months.map(m => [m.trip_count, m.total_distance]),
+            hovertemplate: '%{x}<br><b>%{y:.1f} kWh/100 km</b><br>%{customdata[0]} viajes · %{customdata[1]:.0f} km<extra></extra>',
             type: 'scatter',
-            mode: 'lines+markers',
-            line: { 
-                color: '#1e3c72',
-                width: 3 
-            },
-            marker: { 
-                color: '#2a5298',
-                size: 8 
-            },
-            fill: 'tozeroy',
-            fillcolor: 'rgba(30, 60, 114, 0.15)'
+            mode: 'lines+markers+text',
+            line: { color: '#2a5298', width: 2 },
+            marker: { color: '#2a5298', size: 8 }
         }];
         
         const layout = {
-            title: {
-                text: 'Consumo por Hora del Día',
-                font: {
-                    color: '#1e3c72',
-                    size: 16
-                }
-            },
-            yaxis: { 
-                title: 'kWh',
-                titlefont: { color: '#1e3c72' },
-                gridcolor: 'rgba(0,0,0,0.1)',
-                zerolinecolor: 'rgba(0,0,0,0.2)'
-            },
-            xaxis: { 
-                title: 'Hora',
-                titlefont: { color: '#1e3c72' },
-                gridcolor: 'rgba(0,0,0,0.1)'
-            },
-            plot_bgcolor: 'rgba(240, 242, 245, 0.5)',
-            paper_bgcolor: 'rgba(255, 255, 255, 0.8)',
+            xaxis: { type: 'category', showgrid: false },
+            yaxis: { title: 'kWh/100 km', range: [min - 1.5, max + 1.5], gridcolor: 'rgba(0,0,0,0.08)', zeroline: false },
+            margin: { t: 20, r: 20 },
             hovermode: 'closest'
         };
         
-        drawChart('hourlyChart', data, layout);
+        drawChart('trendChart', data, layout);
     } catch (error) {
-        console.error('Error cargando gráfico horario:', error);
-        showChartMessage('hourlyChart', '<p class="text-center text-muted py-5">Error cargando datos</p>');
+        console.error('Error cargando evolución del consumo:', error);
+    }
+}
+
+// Trayectos habituales: siempre con todo el historial
+async function loadUsualTrips() {
+    const body = document.getElementById('usualTripsBody');
+    try {
+        const response = await fetch('/api/usual_trips');
+        const trips = await response.json();
+        if (trips.length === 0) {
+            body.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">Todavía no hay distancias que se repitan lo suficiente.</td></tr>';
+            return;
+        }
+        
+        const value = v => v ? v.toFixed(1) : '<span class="text-muted">—</span>';
+        body.innerHTML = trips.map(t => `
+            <tr>
+                <td><strong>${t.distance} km</strong></td>
+                <td>${t.trip_count}</td>
+                <td>${value(t.seasons.winter)}</td>
+                <td>${value(t.seasons.spring)}</td>
+                <td>${value(t.seasons.summer)}</td>
+                <td>${value(t.seasons.autumn)}</td>
+                <td><strong>${value(t.kwh_100km)}</strong></td>
+            </tr>
+        `).join('');
+    } catch (error) {
+        console.error('Error cargando trayectos habituales:', error);
     }
 }
 
@@ -715,6 +749,7 @@ function loadDetailedStats() {
     if (!allStats || !allStats.general) return;
     
     const general = allStats.general;
+    const daily = allStats.daily;
     const statsHtml = `
         <div class="col-md-3">
             <div class="card">
@@ -728,18 +763,18 @@ function loadDetailedStats() {
         <div class="col-md-3">
             <div class="card">
                 <div class="card-body text-center">
-                    <h6><i class="bi bi-arrow-up"></i> Mejor Eficiencia</h6>
-                    <h3 class="text-success">${general.max_efficiency ? general.max_efficiency.toFixed(2) : '0.00'}</h3>
-                    <p class="text-muted">km/kWh (viajes ≥ 5 km)</p>
+                    <h6><i class="bi bi-calendar-day"></i> Día Normal</h6>
+                    <h3>${daily.median.toFixed(0)}</h3>
+                    <p class="text-muted">km (en ${daily.days} días)</p>
                 </div>
             </div>
         </div>
         <div class="col-md-3">
             <div class="card">
                 <div class="card-body text-center">
-                    <h6><i class="bi bi-arrow-down"></i> Peor Eficiencia</h6>
-                    <h3 class="text-danger">${general.min_efficiency ? general.min_efficiency.toFixed(2) : '0.00'}</h3>
-                    <p class="text-muted">km/kWh (viajes ≥ 5 km)</p>
+                    <h6><i class="bi bi-signpost-2"></i> Día Más Largo</h6>
+                    <h3>${daily.longest.toFixed(0)}</h3>
+                    <p class="text-muted">km${daily.longest_day ? ` (${formatDay(daily.longest_day)})` : ''}</p>
                 </div>
             </div>
         </div>

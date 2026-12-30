@@ -28,7 +28,7 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     
     <!-- Nuestros estilos -->
-    <link href="/static/css/style.css?v=20261228002" rel="stylesheet">
+    <link href="/static/css/style.css?v=20261229001" rel="stylesheet">
 </head>
 <body>
     <!-- Navbar -->
@@ -190,6 +190,14 @@
 
     <div class="tab-content" id="mainTabsContent">
         <div class="tab-pane fade show active" id="trips-content" role="tabpanel">
+            <div class="period-filter mb-4">
+                <div class="btn-group" role="group" aria-label="Periodo de los viajes">
+                    <button type="button" class="btn btn-outline-primary" data-period="month" aria-pressed="false">Este mes</button>
+                    <button type="button" class="btn btn-outline-primary" data-period="year" aria-pressed="false">Este año</button>
+                    <button type="button" class="btn btn-outline-primary active" data-period="all" aria-pressed="true">Todo</button>
+                    <button type="button" class="btn btn-outline-primary" data-period="custom" aria-pressed="false">Fechas</button>
+                </div>
+            </div>
             <div class="card shadow-sm">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <h5 class="mb-0">
@@ -297,10 +305,18 @@
                     </h5>
                 </div>
                 <div class="card-body">
+                    <div class="period-filter mb-4">
+                        <div class="btn-group" role="group" aria-label="Periodo del consumo">
+                            <button type="button" class="btn btn-outline-primary" data-period="month" aria-pressed="false">Este mes</button>
+                            <button type="button" class="btn btn-outline-primary" data-period="year" aria-pressed="false">Este año</button>
+                            <button type="button" class="btn btn-outline-primary active" data-period="all" aria-pressed="true">Todo</button>
+                            <button type="button" class="btn btn-outline-primary" data-period="custom" aria-pressed="false">Fechas</button>
+                        </div>
+                    </div>
                     <div class="row">
                         <div class="col-md-6">
                             <div class="card">
-                                <div class="card-header">Eficiencia por Tipo de Viaje</div>
+                                <div class="card-header">Consumo por Tipo de Viaje</div>
                                 <div class="card-body">
                                     <div id="efficiencyChart" class="chart-container"></div>
                                 </div>
@@ -308,9 +324,9 @@
                         </div>
                         <div class="col-md-6">
                             <div class="card">
-                                <div class="card-header">Consumo por Hora del Día</div>
+                                <div class="card-header">Consumo según la Velocidad</div>
                                 <div class="card-body">
-                                    <div id="hourlyChart" class="chart-container"></div>
+                                    <div id="speedChart" class="chart-container"></div>
                                 </div>
                             </div>
                         </div>
@@ -324,6 +340,45 @@
                                     <div class="row" id="detailedStats">
                                         <!-- Estadísticas se cargan aquí -->
                                     </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <h5 class="mt-5 mb-1">Todo el historial</h5>
+                    <p class="text-muted">Estos datos no cambian con el periodo elegido arriba.</p>
+                    <div class="row">
+                        <div class="col-12">
+                            <div class="card">
+                                <div class="card-header">Evolución del Consumo</div>
+                                <div class="card-body">
+                                    <div id="trendChart" class="chart-container"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row mt-4">
+                        <div class="col-12">
+                            <div class="card">
+                                <div class="card-header">Trayectos Habituales (kWh/100 km)</div>
+                                <div class="card-body">
+                                    <div class="table-responsive usual-trips">
+                                        <table class="table mb-0">
+                                            <thead>
+                                                <tr>
+                                                    <th>Distancia</th>
+                                                    <th>Viajes</th>
+                                                    <th>Invierno</th>
+                                                    <th>Primavera</th>
+                                                    <th>Verano</th>
+                                                    <th>Otoño</th>
+                                                    <th>Media</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="usualTripsBody"></tbody>
+                                        </table>
+                                    </div>
+                                    <p class="text-muted small mt-3 mb-0">Las distancias que más repites, desde 3 km y agrupadas de medio en medio. El coche no guarda la ruta: dos viajes de la misma distancia pueden ser a sitios distintos. «—»: menos de 5 viajes en esa estación.</p>
                                 </div>
                             </div>
                         </div>
@@ -969,7 +1024,7 @@
 </div>
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="/static/js/script.js?v=20261228002"></script><!-- Nuestro script principal -->
+    <script src="/static/js/script.js?v=20261229001"></script><!-- Nuestro script principal -->
 </body>
 </html>
 
