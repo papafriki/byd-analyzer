@@ -8,21 +8,31 @@ Analizador de consumo energético para BYD ATTO con sistema completo de backup/r
 
 ## 📸 Capturas de pantalla
 
+_Capturas hechas con datos de ejemplo._
+
 | Dashboard principal | Historial de viajes |
 |---------------------|---------------------|
-| ![Dashboard](./screenshots/Dashboard.png) | ![Viajes](./screenshots/Historial_Viajes.png) |
+| ![Dashboard principal](./screenshots/Dashboard.png) | ![Historial de viajes](./screenshots/Historial_Viajes.png) |
 
-| Consumo mensual| Subida de datos |
-|---------------------|-----------------|
-| ![Consumo mensual](./screenshots/Consumo_Mensual.png) | ![Subida](./screenshots/Subir_Datos.png) |
+| Consumo mensual | Análisis de consumo |
+|---------------------|---------------------|
+| ![Consumo mensual](./screenshots/Consumo_Mensual.png) | ![Análisis de consumo](./screenshots/Analisis_Consumo.png) |
 
-| Análisis de consumo | Estadísticas detalladas |
-|---------------------|-----------------|
-| ![Análisis de consumo](./screenshots/Analisis_Consumo.png) | ![Subida](./screenshots/Estadisticas_Detalladas.png) |
+| Evolución del consumo | Trayectos habituales |
+|---------------------|---------------------|
+| ![Evolución del consumo](./screenshots/Evolucion_Consumo.png) | ![Trayectos habituales](./screenshots/Trayectos_Habituales.png) |
 
-| Copia de seguridad | Información sistema |
-|---------------------|-----------------|
-| ![Consumo mensual](./screenshots/Copia_Seguridad.png) | ![Subida](./screenshots/Informacion_Sistema.png) |
+| Estadísticas detalladas | Comparativa de costes y emisiones |
+|---------------------|---------------------|
+| ![Estadísticas detalladas](./screenshots/Estadisticas_Detalladas.png) | ![Comparativa de costes y emisiones](./screenshots/Comparativa.png) |
+
+| Subida de datos | Copia de seguridad |
+|---------------------|---------------------|
+| ![Subida de datos](./screenshots/Subir_Datos.png) | ![Copia de seguridad](./screenshots/Copia_Seguridad.png) |
+
+| Información del sistema |
+|---------------------|
+| ![Información del sistema](./screenshots/Informacion_Sistema.png) |
 
 ## ✨ Características
 
