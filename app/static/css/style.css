@@ -858,10 +858,15 @@ footer p {
     color: white;
 }
 
+/* Al ir a una sección desde el menú, que la barra fija no tape el título */
+#dashboard, #trips, #consumption, #comparison, #upload, #backup {
+    scroll-margin-top: 90px;
+}
+
 /* Iconos en headers */
 .card-header h5 i,
 .card-header h6 i {
-    color: #1e3c72;
+    color: inherit;
     margin-right: 8px;
 }
 

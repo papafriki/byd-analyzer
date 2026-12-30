@@ -63,21 +63,23 @@ function updateActiveNavLink(sectionId) {
 }
 
 function updateActiveNavOnScroll() {
-    const sections = ['dashboard', 'trips', 'consumption', 'upload', 'backup', 'comparison'];
-    const scrollPosition = window.scrollY + 100;
+    // En el mismo orden que en la página
+    const sections = ['dashboard', 'trips', 'consumption', 'comparison', 'upload', 'backup'];
+    let current = sections[0];
     
     for (const sectionId of sections) {
         const section = document.getElementById(sectionId);
-        if (section) {
-            const sectionTop = section.offsetTop - 70;
-            const sectionBottom = sectionTop + section.offsetHeight;
-            
-            if (scrollPosition >= sectionTop && scrollPosition < sectionBottom) {
-                updateActiveNavLink(sectionId);
-                break;
-            }
+        // Posición en pantalla: vale también para secciones dentro de otras
+        if (section && section.getBoundingClientRect().top <= 170) {
+            current = sectionId;
         }
     }
+    
+    // Al final de la página, la última sección puede no llegar arriba
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+        current = sections[sections.length - 1];
+    }
+    updateActiveNavLink(current);
 }
 
 // Precio de la luz configurado en el servidor (.env)
